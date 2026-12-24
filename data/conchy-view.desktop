@@ -1,0 +1,16 @@
+[Desktop Entry]
+Type=Application
+Name=Photos
+Name[ru]=Просмотр фото
+GenericName=Image Viewer
+GenericName[ru]=Просмотрщик изображений
+Comment=View images quickly
+Comment[ru]=Быстрый просмотр изображений
+Exec=conchy-view %F
+Icon=image-viewer
+Terminal=false
+StartupNotify=true
+StartupWMClass=conchy-view
+Categories=Graphics;Viewer;
+MimeType=image/png;image/apng;image/jpeg;image/gif;image/webp;image/bmp;image/tiff;image/vnd.microsoft.icon;image/x-icon;image/qoi;image/x-tga;image/x-portable-anymap;image/x-portable-bitmap;image/x-portable-graymap;image/x-portable-pixmap;image/vnd.radiance;image/x-exr;image/jxl;image/avif;image/x-adobe-dng;image/x-canon-cr2;image/x-canon-cr3;image/x-canon-crw;image/x-nikon-nef;image/x-nikon-nrw;image/x-sony-arw;image/x-sony-sr2;image/x-sony-srf;image/x-fuji-raf;image/x-olympus-orf;image/x-panasonic-rw2;image/x-pentax-pef;image/x-samsung-srw;image/svg+xml;image/svg+xml-compressed;
+Keywords=photo;picture;image;viewer;фото;картинка;изображение;

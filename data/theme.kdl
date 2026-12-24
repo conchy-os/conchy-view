@@ -1,0 +1,22 @@
+name "Eclipse"
+font_size 14.0
+radius_scale 0.55
+opacity 1.0
+base16 {
+    base00 "#000000"
+    base01 "#101012"
+    base02 "#202024"
+    base03 "#66666c"
+    base04 "#b4b3b0"
+    base05 "#e6e4df"
+    base06 "#f1efeb"
+    base07 "#ffffff"
+    base08 "#e49b96"
+    base09 "#d5bbb0"
+    base0a "#d9cabb"
+    base0b "#c8d4cd"
+    base0c "#d2cbc3"
+    base0d "#e0bda6"
+    base0e "#d5cdc6"
+    base0f "#bcb5ae"
+}

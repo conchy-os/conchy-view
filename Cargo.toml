@@ -1,0 +1,52 @@
+[package]
+name = "conchy-view"
+version = "0.1.0"
+edition = "2024"
+description = "Fast, lightweight image viewer for Conchy OS"
+license = "GPL-3.0-or-later"
+repository = "https://github.com/conchy-os/conchy-view"
+
+[dependencies]
+# Дизайн-система Conchy: тема, кнопки, иконки. Ревизия GPUI обязана совпадать с conchy-shell.
+ui = { path = "../conchy-shell/crates/ui" }
+assets = { path = "../conchy-shell/crates/assets" }
+gpui = { git = "https://github.com/zed-industries/zed", rev = "347f171a3fd00a3b672382d78348b37bd969d17c", features = ["wayland"] }
+gpui_platform = { git = "https://github.com/zed-industries/zed", rev = "347f171a3fd00a3b672382d78348b37bd969d17c", features = ["wayland"] }
+
+anyhow = "1"
+futures = "0.3"
+kdl = "4.7"
+serde_json = "1"
+inotify = { version = "0.11", default-features = false }
+
+# Декодеры — только чистый Rust.
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp", "tiff", "ico", "qoi", "tga", "pnm", "hdr", "exr", "ff"] }
+jxl-oxide = { version = "0.12", features = ["image"] }
+resvg = { version = "0.46", default-features = false, features = ["text", "system-fonts", "memmap-fonts", "raster-images"] }
+fast_image_resize = { version = "6", features = ["image"] }
+moxcms = "0.8"
+kamadak-exif = "0.6"
+# AVIF: rav1d — порт dav1d на Rust. Ассемблер ускоряет его в разы, но требует nasm при сборке.
+rav1d = { version = "1", default-features = false, features = ["bitdepth_8", "bitdepth_16"] }
+zenavif-parse = "0.7"
+# RAW с фотокамер (LGPL-2.1).
+rawler = "0.8"
+trash = "5"
+
+[features]
+# Для пакетов: cargo build --release --features asm
+asm = ["rav1d/asm"]
+
+[dev-dependencies]
+tempfile = "3"
+
+# Декодирование без оптимизаций слишком медленное даже для отладки.
+[profile.dev.package."*"]
+opt-level = 3
+debug = false
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+panic = "unwind" # битый файл не должен ронять окно
+strip = "symbols"
