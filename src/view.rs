@@ -11,16 +11,17 @@ use anyhow::Context as _;
 use futures::StreamExt as _;
 use gpui::{
     AnyElement, Bounds, ClickEvent, Context, Corners, CursorStyle, ExternalPaths, FocusHandle,
-    IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, PathPromptOptions,
-    PinchEvent, Pixels, Point, Render, RenderImage, ScrollDelta, ScrollEvent, SharedString, Task,
-    Window, canvas, div, point, prelude::*, px, size,
+    Hsla, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
+    PathPromptOptions, PinchEvent, Pixels, Point, Render, RenderImage, ScrollDelta, ScrollEvent,
+    SharedString, Task, TouchPhase, Window, WindowBackgroundAppearance, canvas, div, point,
+    prelude::*, px, rgb, size,
 };
 use image::{Frame, RgbaImage};
 use ui::patterns::surface::{PanelSurface as _, surface_padding};
 use ui::{
     ActiveTheme as _, ButtonCommon as _, Clickable as _, Color, Disableable as _, Divider,
     ElevationIndex, Icon, IconButton, IconName, IconSize, Label, LabelCommon as _, Spacing,
-    TextSize, Toggleable as _, Tooltip, h_flex, v_flex,
+    TextSize, Theme, Toggleable as _, Tooltip, h_flex, v_flex,
 };
 
 use crate::geometry::{Rect, View, Zoom, mip_level, visible_tiles};
@@ -56,6 +57,62 @@ struct Tile {
     area: [u32; 4],
 }
 
+/// Фон окна просмотрщика: по умолчанию прозрачный в стиле Conchy OS.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum Backdrop {
+    White,
+    Black,
+    #[default]
+    Transparent,
+}
+
+impl Backdrop {
+    fn next(self) -> Self {
+        match self {
+            Self::Transparent => Self::White,
+            Self::White => Self::Black,
+            Self::Black => Self::Transparent,
+        }
+    }
+
+    fn appearance(self) -> WindowBackgroundAppearance {
+        match self {
+            Self::Transparent => WindowBackgroundAppearance::Transparent,
+            Self::White | Self::Black => WindowBackgroundAppearance::Opaque,
+        }
+    }
+
+    fn fill(self, theme: &Theme) -> Hsla {
+        match self {
+            Self::White => rgb(0xffffff).into(),
+            Self::Black => rgb(0x000000).into(),
+            Self::Transparent => theme.palette.base01.opacity(Theme::DEFAULT_BLUR_SURFACE_OPACITY),
+        }
+    }
+
+    fn text_color(self, theme: &Theme) -> Hsla {
+        match self {
+            Self::White => rgb(0x18181b).into(),
+            Self::Black => rgb(0xe6e4df).into(),
+            Self::Transparent => theme.colors().text,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+struct PinchState {
+    scale: f32,
+    position: Point<Pixels>,
+}
+
+/// На Wayland в GPUI `PinchEvent.delta` — это разность абсолютного масштаба жеста
+/// (`new_scale - prev_scale`), поэтому переводим её в мультипликативный шаг.
+fn pinch_step(prev_scale: f32, delta: f32) -> (f32, f32) {
+    let prev = prev_scale.max(0.05);
+    let next = (prev + delta).max(0.05);
+    (next, next / prev)
+}
+
 /// Один прямоугольник для отрисовки: видимая часть, вся картинка, текстура.
 type Quad = (Bounds<Pixels>, Bounds<Pixels>, Arc<RenderImage>);
 
@@ -84,6 +141,9 @@ pub struct Viewer {
     garbage: Vec<Arc<RenderImage>>,
 
     drag: Option<Point<Pixels>>,
+    pinch: Option<PinchState>,
+    swipe_start: Option<Point<Pixels>>,
+    backdrop: Backdrop,
     controls: bool,
     controls_hovered: bool,
     controls_task: Option<Task<()>>,
@@ -121,6 +181,9 @@ impl Viewer {
             shown: None,
             garbage: Vec::new(),
             drag: None,
+            pinch: None,
+            swipe_start: None,
+            backdrop: Backdrop::default(),
             controls: true,
             controls_hovered: false,
             controls_task: None,
@@ -240,6 +303,9 @@ impl Viewer {
 
     fn reset_view(&mut self) {
         self.view = View::default();
+        self.drag = None;
+        self.pinch = None;
+        self.swipe_start = None;
         self.drop_full();
         self.animation = None;
         self.garbage.extend(self.frame.take());
@@ -479,6 +545,12 @@ impl Viewer {
         cx.notify();
     }
 
+    fn set_backdrop(&mut self, backdrop: Backdrop, window: &mut Window, cx: &mut Context<Self>) {
+        self.backdrop = backdrop;
+        window.set_background_appearance(backdrop.appearance());
+        cx.notify();
+    }
+
     /// Текущий файл, если на экране уже он, а не прежнее фото: удалять и копировать вслепую нельзя.
     fn visible(&self) -> Option<PathBuf> {
         let path = self.current()?;
@@ -621,6 +693,7 @@ impl Viewer {
             "1" => self.actual_size(cx),
             "r" if !event.is_held => self.rotate(!m.shift, cx),
             "f" | "f11" if !event.is_held => window.toggle_fullscreen(),
+            "b" if !event.is_held => self.set_backdrop(self.backdrop.next(), window, cx),
             "i" if !event.is_held => self.toggle_info(cx),
             "delete" if !event.is_held => self.trash(cx),
             "escape" if window.is_fullscreen() => window.toggle_fullscreen(),
@@ -798,6 +871,101 @@ impl Viewer {
             .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| action(this, window, cx)))
     }
 
+    fn backdrop_button(
+        &self,
+        id: &'static str,
+        backdrop: Backdrop,
+        label: &'static str,
+        swatch: AnyElement,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let colors = cx.theme().colors();
+        let active = self.backdrop == backdrop;
+        div()
+            .id(id)
+            .size(px(28.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(6.))
+            .cursor_pointer()
+            .border_1()
+            .when(active, |d| {
+                d.border_color(colors.accent).bg(colors.element_selected)
+            })
+            .when(!active, |d| {
+                d.border_color(gpui::transparent_black())
+                    .hover(|s| s.bg(colors.element_hover))
+            })
+            .tooltip(Tooltip::with_meta(label, "B"))
+            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                this.set_backdrop(backdrop, window, cx);
+            }))
+            .child(swatch)
+    }
+
+    fn render_backdrop_switcher(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
+        let border = theme.colors().border;
+        let cell_dark = theme.palette.base02;
+        let cell_light = theme.palette.base04.opacity(0.45);
+        let solid_swatch = |fill: Hsla, ring: Hsla| {
+            div()
+                .size(px(14.))
+                .rounded(px(4.))
+                .bg(fill)
+                .border_1()
+                .border_color(ring)
+                .into_any_element()
+        };
+        let checker_swatch = v_flex()
+            .size(px(14.))
+            .rounded(px(4.))
+            .overflow_hidden()
+            .border_1()
+            .border_color(border)
+            .child(
+                h_flex()
+                    .h(px(6.))
+                    .w_full()
+                    .child(div().flex_1().h_full().bg(cell_light))
+                    .child(div().flex_1().h_full().bg(cell_dark)),
+            )
+            .child(
+                h_flex()
+                    .flex_1()
+                    .w_full()
+                    .child(div().flex_1().h_full().bg(cell_dark))
+                    .child(div().flex_1().h_full().bg(cell_light)),
+            )
+            .into_any_element();
+
+        h_flex()
+            .items_center()
+            .gap(px(2.))
+            .child(self.backdrop_button(
+                "bg-white",
+                Backdrop::White,
+                tr("White background", "Белый фон"),
+                solid_swatch(rgb(0xffffff).into(), rgb(0x9ca3af).into()),
+                cx,
+            ))
+            .child(self.backdrop_button(
+                "bg-black",
+                Backdrop::Black,
+                tr("Black background", "Чёрный фон"),
+                solid_swatch(rgb(0x000000).into(), rgb(0x52525b).into()),
+                cx,
+            ))
+            .child(self.backdrop_button(
+                "bg-transparent",
+                Backdrop::Transparent,
+                tr("Transparent (Conchy OS)", "Прозрачный (Conchy OS)"),
+                checker_swatch,
+                cx,
+            ))
+    }
+
     fn render_toolbar(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let single = self.files.len() < 2;
         let percent = self.geometry().map_or(String::new(), |(image, vp)| {
@@ -937,6 +1105,8 @@ impl Viewer {
                 cx,
                 |_, window, _| window.toggle_fullscreen(),
             ))
+            .child(separator())
+            .child(self.render_backdrop_switcher(cx))
     }
 
     fn render_info(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -1024,14 +1194,14 @@ impl Render for Viewer {
 
         let theme = cx.theme();
         let (background, text, font_size) = (
-            theme.colors().background,
-            theme.colors().text,
+            self.backdrop.fill(theme),
+            self.backdrop.text_color(theme),
             theme.font_size,
         );
         window.set_rem_size(font_size);
         let zoomed = self.view.zoom != Zoom::Fit;
         // В узком окне имени рядом с панелью не поместиться; оно есть в заголовке и сведениях.
-        let roomy = window.viewport_size().width > px(760.);
+        let roomy = window.viewport_size().width > px(860.);
         let entity = cx.entity();
 
         div()
@@ -1052,16 +1222,49 @@ impl Render for Viewer {
             .on_key_down(cx.listener(Self::key))
             .on_scroll(cx.listener(|this, e, window, cx| this.scroll(e, window, cx)))
             .on_pinch(cx.listener(|this, e: &PinchEvent, window, cx| {
-                this.zoom_by(1.0 + e.delta, Some(physical(e.position, window)), cx)
+                this.wake_controls(cx);
+                match e.phase {
+                    TouchPhase::Started => {
+                        this.drag = None;
+                        this.swipe_start = None;
+                        this.pinch = Some(PinchState {
+                            scale: 1.0,
+                            position: e.position,
+                        });
+                    }
+                    TouchPhase::Moved => {
+                        let state = this.pinch.get_or_insert(PinchState {
+                            scale: 1.0,
+                            position: e.position,
+                        });
+                        let (next_scale, factor) = pinch_step(state.scale, e.delta);
+                        let pan_delta = e.position - state.position;
+                        state.scale = next_scale;
+                        state.position = e.position;
+                        if this.view.zoom != Zoom::Fit
+                            && (f32::from(pan_delta.x) != 0.0 || f32::from(pan_delta.y) != 0.0)
+                        {
+                            this.pan(pan_delta, window, cx);
+                        }
+                        this.zoom_by(factor, Some(physical(e.position, window)), cx);
+                    }
+                    TouchPhase::Ended | TouchPhase::Cancelled => {
+                        this.pinch = None;
+                    }
+                }
             }))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, e: &MouseDownEvent, window, cx| {
+                    this.wake_controls(cx);
                     if e.click_count == 2 && !this.files.is_empty() {
+                        this.swipe_start = None;
                         window.toggle_fullscreen();
                     } else if this.view.zoom != Zoom::Fit {
                         this.drag = Some(e.position);
                         cx.notify();
+                    } else if this.files.len() > 1 {
+                        this.swipe_start = Some(e.position);
                     }
                 }),
             )
@@ -1080,9 +1283,18 @@ impl Render for Viewer {
             }))
             .on_mouse_up(
                 MouseButton::Left,
-                cx.listener(|this, _, _, cx| {
+                cx.listener(|this, e: &gpui::MouseUpEvent, _, cx| {
                     if this.drag.take().is_some() {
                         cx.notify();
+                    }
+                    if let Some(start) = this.swipe_start.take()
+                        && this.view.zoom == Zoom::Fit
+                    {
+                        let dx = f32::from(e.position.x - start.x);
+                        let dy = f32::from(e.position.y - start.y);
+                        if dx.abs() >= 60.0 && dx.abs() > dy.abs() * 1.5 {
+                            this.step(dx < 0.0, cx);
+                        }
                     }
                 }),
             )
@@ -1156,5 +1368,45 @@ impl Render for Viewer {
                             .child(Label::new(text).size(TextSize::Small)),
                     )
             }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn backdrop_defaults_to_transparent_and_cycles() {
+        assert_eq!(Backdrop::default(), Backdrop::Transparent);
+        assert_eq!(Backdrop::Transparent.next(), Backdrop::White);
+        assert_eq!(Backdrop::White.next(), Backdrop::Black);
+        assert_eq!(Backdrop::Black.next(), Backdrop::Transparent);
+        assert_eq!(
+            Backdrop::Transparent.appearance(),
+            WindowBackgroundAppearance::Transparent
+        );
+        assert_eq!(
+            Backdrop::White.appearance(),
+            WindowBackgroundAppearance::Opaque
+        );
+        assert_eq!(
+            Backdrop::Black.appearance(),
+            WindowBackgroundAppearance::Opaque
+        );
+    }
+
+    #[test]
+    fn pinch_step_handles_zoom_in_out_and_clamps() {
+        let (s1, f1) = pinch_step(1.0, 0.5);
+        assert!((s1 - 1.5).abs() < 1e-6);
+        assert!((f1 - 1.5).abs() < 1e-6);
+
+        let (s2, f2) = pinch_step(s1, -0.5);
+        assert!((s2 - 1.0).abs() < 1e-6);
+        assert!((f1 * f2 - 1.0).abs() < 1e-6);
+
+        let (s_min, f_min) = pinch_step(0.5, -2.0);
+        assert!((s_min - 0.05).abs() < 1e-6);
+        assert!(f_min > 0.0);
     }
 }

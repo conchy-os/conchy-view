@@ -12,7 +12,9 @@ mod view;
 
 use std::path::PathBuf;
 
-use gpui::{App, AppContext as _, Bounds, WindowBounds, WindowOptions, px, size};
+use gpui::{
+    App, AppContext as _, Bounds, WindowBackgroundAppearance, WindowBounds, WindowOptions, px, size,
+};
 
 const HELP: &str = "conchy-view — просмотрщик изображений Conchy OS
 
@@ -24,6 +26,7 @@ const HELP: &str = "conchy-view — просмотрщик изображени�
   колесо, + −      масштаб;  0 — вписать, 1 — 100%
   R, Shift+R       повернуть (файл не меняется)
   F, двойной клик  полный экран
+  B                фон: прозрачный, белый, чёрный
   I                сведения о фото
   Ctrl+C           скопировать изображение
   Ctrl+O           открыть файл
@@ -60,6 +63,7 @@ fn main() {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 app_id: Some("conchy-view".into()),
                 window_min_size: Some(size(px(360.), px(240.))),
+                window_background: WindowBackgroundAppearance::Transparent,
                 ..Default::default()
             };
             let opened = cx.open_window(options, |window, cx| {
