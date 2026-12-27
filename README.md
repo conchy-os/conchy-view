@@ -1,8 +1,21 @@
-# conchy-view
+# Conchy View
 
-Быстрый просмотрщик изображений Conchy OS. Rust и GPUI, без GTK и Qt.
-Тема, кнопки и иконки — настоящие компоненты `conchy-shell` (`crates/ui`), цвета берутся
-из `~/.config/conchy/theme.kdl` и меняются на лету.
+Откройте одну фотографию и листайте всю папку стрелками. Для сравнения нескольких снимков передайте их списком. Клавиша **I** показывает EXIF, **1** включает масштаб 100%, а **0** вписывает кадр в окно.
+
+[Conchy OS](https://github.com/conchy-os/conchy-os) · [Файлы](https://github.com/conchy-os/conchy-files) · [Обои](https://github.com/conchy-os/conchy-wallpaper) · [Оболочка](https://github.com/conchy-os/conchy-shell)
+
+![Иллюстрация Koi и панель навигации по папке](docs/media/view.jpg)
+
+## Запуск
+
+```sh
+conchy-view снимок.jpg
+conchy-view эскиз.png результат.webp
+```
+
+Интерфейс на Rust и GPUI использует компоненты Conchy Shell и подхватывает цвета из `~/.config/conchy/theme.kdl`.
+
+[Клавиши](#клавиши) · [Форматы](#форматы) · [Сборка](#сборка)
 
 ## Сборка
 
@@ -15,8 +28,6 @@ target/release/conchy-view фото.jpg
 
 Ревизия `gpui` в `Cargo.toml` обязана совпадать с `conchy-shell`: меняйте их вместе.
 Системные зависимости те же, что у `conchy-shell`. Для копирования нужен `wl-clipboard`.
-
-Один файл листается вместе со всей папкой, несколько (`conchy-view a.jpg b.png`) — только они.
 
 ## Клавиши
 
